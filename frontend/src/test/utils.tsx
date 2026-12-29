@@ -31,6 +31,7 @@ export function fakeApi(overrides: Partial<Endpoints> = {}): Endpoints {
     getSummary: unmocked('getSummary'),
     getWealth: unmocked('getWealth'),
     refreshData: unmocked('refreshData'),
+    askAssistant: unmocked('askAssistant'),
     getPortfolio: unmocked('getPortfolio'),
     getCryptoHistory: unmocked('getCryptoHistory'),
     listTrades: unmocked('listTrades'),

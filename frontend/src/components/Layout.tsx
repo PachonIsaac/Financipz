@@ -3,6 +3,7 @@ import { ChevronLeft, Ellipsis, House, Inbox, List, type LucideIcon, Plus } from
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { useTransactionList } from '../api/hooks'
 import { RouteErrorBoundary } from './ErrorBoundary'
+import { AssistantChat } from './AssistantChat'
 import { OfflineBanner } from './states'
 
 const TAB_BASE = 'relative flex h-14 flex-1 items-center justify-center rounded-[28px]'
@@ -65,6 +66,7 @@ export function AppLayout() {
           </Suspense>
         </RouteErrorBoundary>
       </main>
+      <AssistantChat />
       <nav
         aria-label="Navegación principal"
         className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"

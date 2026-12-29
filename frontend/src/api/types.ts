@@ -392,3 +392,15 @@ export interface EnvelopePayResult {
   transaction_id: string
   freed: string
 }
+
+export interface AssistantTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AssistantAnswer {
+  answer: string
+  /** The query that produced the answer, so it can be checked. Null when none was needed. */
+  sql: string | null
+  rows: number
+}

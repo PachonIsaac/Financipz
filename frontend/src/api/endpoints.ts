@@ -1,6 +1,8 @@
 import type { ApiClient } from './client'
 import type {
   Account,
+  AssistantAnswer,
+  AssistantTurn,
   AccountCreate,
   AccountUpdate,
   AdjustmentCreate,
@@ -109,6 +111,10 @@ export function createEndpoints(client: ApiClient) {
     syncGmail: (days?: number) =>
       request<GmailSyncResult>('/integrations/gmail/sync', { method: 'POST', query: { days }, timeoutMs: 120_000 }),
     disconnectGmail: () => request<void>('/integrations/gmail', { method: 'DELETE' }),
+
+    // A model that runs on the home server answers about the finances; writing the query and the answer takes a while.
+    askAssistant: (question: string, history: AssistantTurn[]) =>
+      request<AssistantAnswer>('/assistant/ask', { method: 'POST', body: { question, history }, timeoutMs: 170_000 }),
 
     // Reads the exchange rate and the exchange balances; a sleeping server may need a while.
     refreshData: () => request<RefreshResult>('/refresh', { method: 'POST', timeoutMs: 160_000 }),
