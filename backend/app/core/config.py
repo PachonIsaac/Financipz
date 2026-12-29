@@ -6,6 +6,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
+DEFAULT_GMAIL_SENDERS = (
+    "alertasynotificaciones@ayn.notificacionesbancolombia.com,alertasynotificaciones@an.notificacionesbancolombia.com,"
+    "no-reply@uala.com.co"
+)
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables or backend/.env."""
 
@@ -38,10 +44,7 @@ class Settings(BaseSettings):
     google_redirect_uri: str = ""
     app_url: str = "http://localhost:5173/"
     # Comma-separated addresses the notifications come from: the bank's, and the wallet's.
-    gmail_senders: str = (
-        "alertasynotificaciones@ayn.notificacionesbancolombia.com,alertasynotificaciones@an.notificacionesbancolombia.com,"
-        "no-reply@uala.com.co"
-    )
+    gmail_senders: str = DEFAULT_GMAIL_SENDERS
     # How far back the first read goes, in days before today. 0: from the start of today (Colombian time), so
     # connecting never pulls in an old backlog.
     gmail_first_sync_days: int = 0
@@ -52,7 +55,9 @@ class Settings(BaseSettings):
 
     @property
     def senders(self) -> list[str]:
-        return split_csv(self.gmail_senders)
+        # An empty value (a template line left blank) must not mean "any sender": the mailbox would be read in full
+        # and the bank's own notices would be dropped as strangers.
+        return split_csv(self.gmail_senders) or split_csv(DEFAULT_GMAIL_SENDERS)
 
     @property
     def allowed_users(self) -> set[str]:
