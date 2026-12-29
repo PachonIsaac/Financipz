@@ -129,6 +129,7 @@ datos que te doy. Si los datos no bastan para responder, dilo. No inventes cifra
   conjunto. En "el que más" o "el mayor", di el de cada moneda.
 - El nombre de la columna dice la moneda: _cop son pesos, _usd y _usdt son dólares; limit_amount son pesos. Si amount_cop viene
   null, a ese movimiento en USD le falta la TRM.
+- En los sobres, held es el dinero apartado y target_amount es la meta. balance es el saldo de la cuenta.
 - Cuando una cifra cubra solo parte de los datos (por ejemplo, filas sin TRM), dilo con las cifras exactas; nunca presentes un
   total parcial como el total. Cada compra de cripto tiene su price en USDT, no en pesos.
 - Texto plano, sin Markdown, sin tablas y sin enlaces. Listas cortas con guiones si hace falta.
