@@ -6,6 +6,7 @@ harmless functions, and they run it in a read-only transaction with a timeout an
 """
 
 import datetime as dt
+import re
 from decimal import Decimal
 from typing import Any
 
@@ -125,6 +126,10 @@ def check(sql: str) -> exp.Expression:
         raise UnsafeSql("statement too long")
     if "--" in sql or "/*" in sql:
         raise UnsafeSql("comments are not allowed")
+    # What sqlglot and PostgreSQL do not split alike, so that one would read as a text what the other one runs: the
+    # comments and tags of templates, escapes with a backslash, and texts between dollars (`a$b$` is a name there).
+    if re.search(r"\{[#%{]|\\|\$\w*\$", sql):
+        raise UnsafeSql("templates, backslashes and dollar quotes are not allowed")
     try:
         tokens = sqlglot.tokenize(sql, read="postgres")
         statements = sqlglot.parse(sql, read="postgres")

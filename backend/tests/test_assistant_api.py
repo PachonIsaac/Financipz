@@ -116,7 +116,7 @@ def test_a_model_that_keeps_mixing_currencies_never_gets_a_total(client, monkeyp
 def test_the_examples_of_the_prompt_pass_the_checks():
     examples = [line for line in assistant.SCHEMA_PROMPT.splitlines() if line.startswith("SELECT ")]
 
-    assert len(examples) == 6
+    assert len(examples) == 9
     for sql in examples:
         assistant_currency.check(assistant_sql.check(sql))
 
