@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiProvider } from '../api/ApiProvider'
 import { ApiError } from '../api/client'
 import { fakeApi } from '../test/utils'
@@ -15,6 +15,32 @@ function setup(askAssistant: ReturnType<typeof vi.fn>) {
   )
   return { user: userEvent.setup(), askAssistant }
 }
+
+/** A phone screen of 800 points, where the keyboard covers part of the page. */
+function stubViewport() {
+  const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
+  vi.stubGlobal('visualViewport', viewport)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800)
+  return (change: { height?: number; offsetTop?: number; scale?: number }, event = 'resize') =>
+    act(() => {
+      Object.assign(viewport, change)
+      viewport.dispatchEvent(new Event(event))
+    })
+}
+
+function hidden() {
+  const { style } = screen.getByRole('dialog')
+  return ['--hidden-top', '--hidden-bottom', '--sheet-gap'].map((name) => style.getPropertyValue(name))
+}
+
+beforeEach(() => {
+  vi.stubGlobal('scrollTo', vi.fn())
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('the assistant chat', () => {
   it('opens from the floating button and closes again', async () => {
@@ -80,5 +106,78 @@ describe('the assistant chat', () => {
 
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
     expect(askAssistant).not.toHaveBeenCalled()
+  })
+
+  it('fits above the keyboard, whether it covers the page or moves it up', async () => {
+    const change = stubViewport()
+    const { user } = setup(vi.fn())
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+    expect(hidden()).toEqual(['0px', '0px', ''])
+
+    change({ height: 450 })
+    expect(hidden()).toEqual(['0px', '350px', '0.75rem'])
+    change({ offsetTop: 350 }, 'scroll')
+    expect(hidden()).toEqual(['350px', '0px', '0.75rem'])
+
+    change({ height: 800, offsetTop: 0 })
+    expect(hidden()).toEqual(['0px', '0px', ''])
+  })
+
+  it('does not take a zoomed page for a keyboard', async () => {
+    const change = stubViewport()
+    const { user } = setup(vi.fn())
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+
+    change({ height: 400, offsetTop: 100, scale: 2 })
+
+    expect(hidden()).toEqual(['0px', '0px', ''])
+  })
+
+  it('shows the newest message when the keyboard opens and when an answer arrives', async () => {
+    const change = stubViewport()
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(3000)
+    const { user } = setup(vi.fn(async () => ({ answer: 'Respuesta', sql: null, rows: 0 })))
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+    await user.type(screen.getByLabelText('Pregunta'), 'Hola{enter}')
+    const list = (await screen.findByText('Respuesta')).parentElement!
+    expect(list.scrollTop).toBe(3000)
+
+    list.scrollTop = 100
+    change({ height: 450 })
+    expect(list.scrollTop).toBe(3000)
+
+    // Reading older messages with the keyboard already open.
+    list.scrollTop = 100
+    change({ offsetTop: 20 }, 'scroll')
+    expect(list.scrollTop).toBe(100)
+  })
+
+  it('keeps the page still while it is open and puts it back on close', async () => {
+    const scrollTo = vi.fn()
+    vi.stubGlobal('scrollTo', scrollTo)
+    vi.stubGlobal('scrollY', 480)
+    const { user } = setup(vi.fn())
+
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+    expect(document.body).toHaveStyle({ position: 'fixed', top: '-480px' })
+    const title = screen.getByRole('heading', { name: 'Asistente' })
+    const drag = createEvent.touchMove(title, { touches: [{ clientY: 10 }] })
+    fireEvent(title, drag)
+    expect(drag.defaultPrevented).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(document.body.style.position).toBe('')
+    expect(scrollTo).toHaveBeenCalledWith(0, 480)
+  })
+
+  it('focuses the input with a mouse, and the title on a touch screen so the keyboard stays down', async () => {
+    const { user } = setup(vi.fn())
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+    expect(screen.getByLabelText('Pregunta')).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }))
+
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }))
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+    expect(screen.getByRole('heading', { name: 'Asistente' })).toHaveFocus()
   })
 })

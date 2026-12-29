@@ -1,8 +1,9 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Send, Sparkles, X } from 'lucide-react'
 import { errorMessage } from '../api/client'
 import { useApi } from '../api/ApiProvider'
 import type { AssistantTurn } from '../api/types'
+import { followKeyboard, lockPage } from '../lib/viewport'
 
 const MAX_QUESTION = 600
 // The server uses the last few turns to follow up on a question.
@@ -23,16 +24,38 @@ export function AssistantChat() {
   const [text, setText] = useState('')
   const [waiting, setWaiting] = useState(false)
   const nextId = useRef(1)
-  const endRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    if (open) inputRef.current?.focus()
+  const empty = messages.length === 0
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    const list = listRef.current
+    if (!open || !dialog || !list) return
+    const unlock = lockPage(dialog, list)
+    const unfollow = followKeyboard(dialog, list)
+    return () => {
+      unfollow()
+      unlock()
+    }
   }, [open])
 
   useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [messages, waiting, open])
+    if (!open) return
+    // On a touch screen, focus on the input would raise the keyboard over the suggestions.
+    const touch = window.matchMedia?.('(pointer: coarse)').matches
+    const target = touch ? titleRef.current : inputRef.current
+    target?.focus({ preventScroll: true })
+  }, [open])
+
+  // Not `scrollIntoView`: on iOS it also moves the page.
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (list && !empty) list.scrollTop = list.scrollHeight
+  }, [messages, waiting, open, empty])
 
   useEffect(() => {
     if (!open) return
@@ -81,11 +104,18 @@ export function AssistantChat() {
         </button>
       )}
       {open ? (
-        <div role="dialog" aria-label="Asistente" aria-modal="true" className="fixed inset-0 z-50 flex flex-col justify-end">
-          <button type="button" aria-label="Cerrar el asistente" onClick={() => setOpen(false)} className="flex-1 bg-black/50" />
-          <div className="mx-auto flex h-[78dvh] w-full max-w-xl flex-col rounded-t-3xl bg-slate-900 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-label="Asistente"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex flex-col justify-end pt-[var(--hidden-top,0px)]"
+        >
+          <button type="button" aria-label="Cerrar el asistente" onClick={() => setOpen(false)} className="absolute inset-0 bg-black/50" />
+          {/* It reaches under the keyboard, which is translucent, and its padding keeps the content above. */}
+          <div className="relative mx-auto flex h-[calc(78dvh+var(--hidden-bottom,0px))] max-h-[calc(100%-env(safe-area-inset-top))] w-full max-w-xl flex-col rounded-t-3xl bg-slate-900 pb-[calc(var(--hidden-bottom,0px)+var(--sheet-gap,max(0.75rem,env(safe-area-inset-bottom))))]">
             <header className="flex items-center justify-between px-4 pt-3 pb-2">
-              <h2 className="text-lg font-semibold">Asistente</h2>
+              <h2 ref={titleRef} tabIndex={-1} className="text-lg font-semibold outline-none">Asistente</h2>
               <button
                 type="button"
                 aria-label="Cerrar"
@@ -95,8 +125,8 @@ export function AssistantChat() {
                 <X aria-hidden="true" size={22} />
               </button>
             </header>
-            <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-2" aria-live="polite">
-              {messages.length === 0 ? (
+            <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 pb-2" aria-live="polite">
+              {empty ? (
                 <div className="flex flex-col gap-2 pt-2">
                   <p className="text-sm text-slate-400">
                     Pregúntame sobre tus cuentas, gastos, ingresos, presupuestos o cripto. Solo leo tus datos y el
@@ -131,7 +161,6 @@ export function AssistantChat() {
                   Pensando…
                 </div>
               ) : null}
-              <div ref={endRef} />
             </div>
             <form onSubmit={submit} className="flex items-center gap-2 px-4 pt-2">
               <input
