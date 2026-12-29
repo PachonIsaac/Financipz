@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     # connecting never pulls in an old backlog.
     gmail_first_sync_days: int = 0
 
+    # The assistant: a language model that runs on this machine and answers questions about the finances. It reads
+    # through its own database role, which can only select from the views of the `llm` schema (see the migration).
+    # Without `llm_database_url` the assistant is off.
+    llm_database_url: str = ""
+    ollama_url: str = "http://127.0.0.1:11434"
+    llm_model: str = "qwen3:14b"
+
     @property
     def origins(self) -> list[str]:
         return split_csv(self.allowed_origins)

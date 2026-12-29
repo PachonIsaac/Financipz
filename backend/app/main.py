@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.accounts import router as accounts_router
+from app.api.assistant import router as assistant_router
 from app.api.categories import router as categories_router
 from app.api.crypto import router as crypto_router
 from app.api.envelopes import router as envelopes_router
@@ -74,3 +75,4 @@ app.include_router(integrations_router, prefix="/api/v1", dependencies=protected
 app.include_router(crypto_router, prefix="/api/v1", dependencies=protected)
 app.include_router(envelopes_router, prefix="/api/v1", dependencies=protected)
 app.include_router(refresh_router, prefix="/api/v1", dependencies=protected)
+app.include_router(assistant_router, prefix="/api/v1", dependencies=protected)
