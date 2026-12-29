@@ -78,7 +78,7 @@ Reglas de negocio:
 - El dinero disponible suma balance de las cuentas con include_in_balance y archived = false, solo de type
   cash, bank, savings y wallet.
 - Para "este mes" usa date_trunc('month', current_date). Para texto usa ILIKE.
-- Escribe UNA sola sentencia SELECT, sin comentarios, usando nombres de columnas de arriba. Limita y ordena cuando tenga sentido.
+- Escribe UNA sola sentencia SELECT, sin comentarios, sin WITH RECURSIVE ni WITH anidados, usando nombres de columnas de arriba. Limita y ordena cuando tenga sentido.
 - Cuando combines AND con OR, usa paréntesis: WHERE (type = 'expense' OR (type = 'transfer' AND classification = 'expense')) AND day >= ...
 - Para "mes pasado" usa day >= date_trunc('month', current_date) - interval '1 month' AND day < date_trunc('month', current_date).
 - No inventes filtros que la pregunta no pide (por ejemplo, categorías o monedas). Si no piden convertir, agrupa por currency

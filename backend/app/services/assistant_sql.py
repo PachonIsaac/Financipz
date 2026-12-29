@@ -193,6 +193,8 @@ def run(engine: Engine, sql: str) -> tuple[list[str], list[list[Any]]]:
     with engine.connect() as connection:
         try:
             connection.execute(text("SET TRANSACTION READ ONLY"))
+            # The names without a schema must mean the views, whatever the role or the pooler has configured.
+            connection.execute(text(f"SET LOCAL search_path = {SCHEMA}"))
             connection.execute(text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
             result = connection.execute(text(with_limit(sql)))
             columns = list(result.keys())
