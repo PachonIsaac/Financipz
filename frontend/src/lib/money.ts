@@ -159,3 +159,22 @@ export function formatQuantity(value: string): string {
   const decimals = fraction.slice(0, 8).replace(/0+$/, '')
   return `${negative ? '-' : ''}${groupThousands(whole)}${decimals ? `,${decimals}` : ''}`
 }
+
+/** A canonical amount ("1250000.50") as the person would type it: "1.250.000,50", without decimals when they are zero. */
+export function toAmountInput(value: string): string {
+  const [whole = '0', fraction = ''] = fromCents(toCents(value)).split('.')
+  const negative = whole.startsWith('-')
+  const decimals = fraction === '00' ? '' : `,${fraction}`
+  return `${negative ? '-' : ''}${groupThousands(negative ? whole.slice(1) : whole)}${decimals}`
+}
+
+/**
+ * Regroups the thousands of an amount while it is being typed: "1.2345" becomes "12.345". Dots are only
+ * grouping here, and what comes after the first comma is kept, so an invalid amount is still seen as one.
+ */
+export function regroupAmount(text: string): string {
+  const sign = text.trimStart().startsWith('-') ? '-' : ''
+  const [whole = '', ...rest] = text.replace(/[^\d,]/g, '').split(',')
+  const grouped = groupThousands(whole.replace(/^0+(?=\d)/, ''))
+  return `${sign}${grouped}${rest.length > 0 ? `,${rest.join('')}` : ''}`
+}

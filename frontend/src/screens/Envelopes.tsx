@@ -15,12 +15,13 @@ import { Amount } from '../components/Amount'
 import { PageHeader } from '../components/Layout'
 import { EmptyState, ErrorState, FormError, ListSkeleton } from '../components/states'
 import { useToast } from '../components/Toast'
+import { MoneyField } from '../components/MoneyField'
 import { Badge, Button, Card, SelectField, Switch, TextField } from '../components/ui'
 import { IconChip } from '../features/appearance'
 import { suggestedMonthly } from '../features/envelopes/suggest'
 import { categoryOptions } from '../features/transactions/display'
 import { formatDate, todayLocal } from '../lib/dates'
-import { fromCents, parseAmountInput, toCents } from '../lib/money'
+import { fromCents, parseAmountInput, toAmountInput, toCents } from '../lib/money'
 
 type Panel =
   | { kind: 'list' }
@@ -47,7 +48,7 @@ function EnvelopeForm({ envelope, onDone }: { envelope?: Envelope; onDone: () =>
   const remove = useDeleteEnvelope()
   const [name, setName] = useState(envelope?.name ?? '')
   const [accountId, setAccountId] = useState(envelope?.account_id ?? '')
-  const [target, setTarget] = useState(envelope?.target_amount ? envelope.target_amount.replace('.', ',') : '')
+  const [target, setTarget] = useState(envelope?.target_amount ? toAmountInput(envelope.target_amount) : '')
   const [due, setDue] = useState(envelope?.due_date ?? '')
   const [repeats, setRepeats] = useState(envelope?.repeats_yearly ?? false)
   const [errors, setErrors] = useState<{ name?: string; account?: string; target?: string }>({})
@@ -104,11 +105,10 @@ function EnvelopeForm({ envelope, onDone }: { envelope?: Envelope; onDone: () =>
           ))}
         </SelectField>
       )}
-      <TextField
+      <MoneyField
         label="Monto aproximado del pago"
-        inputMode="decimal"
         value={target}
-        onChange={(e) => setTarget(e.target.value)}
+        onValueChange={setTarget}
         error={errors.target}
       />
       <TextField label="Fecha del pago" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
@@ -170,9 +170,9 @@ function MoveForm({ envelope, mode, onDone }: { envelope: Envelope; mode: 'contr
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-      <TextField label="Monto" inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} error={error} />
+      <MoneyField label="Monto" autoFocus value={amount} onValueChange={setAmount} error={error} />
       {mode === 'contribute' && suggested ? (
-        <Button variant="secondary" onClick={() => setAmount(suggested.replace('.', ','))}>
+        <Button variant="secondary" onClick={() => setAmount(toAmountInput(suggested))}>
           Usar el sugerido: <Amount value={suggested} currency={envelope.currency} tone="neutral" className="ml-1" />
         </Button>
       ) : null}
@@ -212,7 +212,7 @@ function PayForm({ envelope, onDone }: { envelope: Envelope; onDone: () => void 
   const pay = usePayWithEnvelope()
   const accounts = useAccounts()
   const categories = useCategories('expense')
-  const [amount, setAmount] = useState((envelope.target_amount ?? envelope.balance).replace('.00', '').replace('.', ','))
+  const [amount, setAmount] = useState(toAmountInput(envelope.target_amount ?? envelope.balance))
   const [categoryId, setCategoryId] = useState('')
   const [merchant, setMerchant] = useState(envelope.name)
   const [error, setError] = useState<string | undefined>()
@@ -249,7 +249,7 @@ function PayForm({ envelope, onDone }: { envelope: Envelope; onDone: () => void 
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-      <TextField label="Monto del pago" inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} error={error} />
+      <MoneyField label="Monto del pago" autoFocus value={amount} onValueChange={setAmount} error={error} />
       <SelectField label="Con qué se paga (cuenta del gasto)" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
         {options.map((a) => (
           <option key={a.id} value={a.id}>

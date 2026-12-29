@@ -49,7 +49,7 @@ function FieldShell({
   children,
 }: FieldShellProps & { id: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="text-sm font-medium text-slate-600 dark:text-slate-300">
         {label}
       </label>

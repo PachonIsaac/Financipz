@@ -13,6 +13,7 @@ import { Amount } from '../components/Amount'
 import { PageHeader } from '../components/Layout'
 import { EmptyState, ErrorState, FormError, ListSkeleton } from '../components/states'
 import { useToast } from '../components/Toast'
+import { MoneyField } from '../components/MoneyField'
 import { Badge, Button, Card, SelectField, Switch, TextField } from '../components/ui'
 import { canEarnInterest, shownBalance } from '../features/accounts/display'
 import { accountIcon, IconChip, TONES } from '../features/appearance'
@@ -98,13 +99,12 @@ function AccountForm({ account, onDone }: { account?: Account; onDone: () => voi
       </SelectField>
       {/* The opening balance is only asked for when the account is created: afterwards a correction is made with an adjustment. */}
       {account ? null : (
-        <TextField
+        <MoneyField
           label="Saldo inicial"
-          inputMode="decimal"
           placeholder="0"
           hint="Lo que tiene la cuenta hoy. Después los movimientos lo van cambiando."
           value={values.initialBalance}
-          onChange={(e) => set('initialBalance', e.target.value)}
+          onValueChange={(value) => set('initialBalance', value)}
           error={errors.initialBalance}
         />
       )}
@@ -274,11 +274,10 @@ function AdjustForm({ account, onDone }: { account: Account; onDone: () => void 
         Saldo actual: <Amount value={account.balance} currency={account.currency} exact />. Escribe el saldo real y
         se registrará un movimiento por la diferencia.
       </p>
-      <TextField
+      <MoneyField
         label={`Saldo real (${account.currency})`}
-        inputMode="decimal"
         value={balance}
-        onChange={(e) => setBalance(e.target.value)}
+        onValueChange={setBalance}
         error={errors.balance}
       />
       {difference !== null && difference !== 0n ? (

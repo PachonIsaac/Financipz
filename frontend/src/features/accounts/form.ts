@@ -1,5 +1,5 @@
 import type { Account, AccountCreate, AccountType, AccountUpdate, Currency, Identifier } from '../../api/types'
-import { parseAmountInput } from '../../lib/money'
+import { parseAmountInput, toAmountInput } from '../../lib/money'
 
 export interface AccountFormValues {
   name: string
@@ -22,7 +22,7 @@ export function accountToValues(account: Account): AccountFormValues {
     name: account.name,
     type: account.type,
     currency: account.currency,
-    initialBalance: account.initial_balance.replace('.', ','),
+    initialBalance: toAmountInput(account.initial_balance),
     counterparty: account.counterparty ?? '',
     key: account.key ?? '',
     includeInBalance: account.include_in_balance,

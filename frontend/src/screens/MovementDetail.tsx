@@ -24,6 +24,7 @@ import { directionOf, signedAmount } from '../features/transactions/display'
 import { buildUpdate, type TransactionFormValues } from '../features/transactions/form'
 import { TransactionForm } from '../features/transactions/TransactionForm'
 import { dayOf, formatDateTime } from '../lib/dates'
+import { toAmountInput } from '../lib/money'
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -37,10 +38,10 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 function initialValues(tx: Transaction): TransactionFormValues {
   return {
     type: tx.type === 'income' || tx.type === 'transfer' ? tx.type : 'expense',
-    amount: tx.amount.replace('.', ','),
+    amount: toAmountInput(tx.amount),
     accountId: tx.account_id ?? '',
     targetAccountId: tx.target_account_id ?? '',
-    targetAmount: tx.target_amount ? tx.target_amount.replace('.', ',') : '',
+    targetAmount: tx.target_amount ? toAmountInput(tx.target_amount) : '',
     categoryId: tx.category_id ?? '',
     merchant: tx.merchant ?? '',
     note: tx.note ?? '',

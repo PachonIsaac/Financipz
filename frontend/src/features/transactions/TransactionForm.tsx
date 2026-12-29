@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { ApiError, translateProblem } from '../../api/client'
 import type { Account, Category, ManualTransactionType, TransactionCreate } from '../../api/types'
+import { MoneyField } from '../../components/MoneyField'
 import { Button, SelectField, TextAreaField, TextField } from '../../components/ui'
 import { FormError } from '../../components/states'
 import { ACCOUNT_TYPE_LABELS, TRANSACTION_TYPE_LABELS } from '../labels'
@@ -92,14 +93,12 @@ export function TransactionForm({
         ))}
       </div>
 
-      <TextField
+      <MoneyField
         label={currencyLabel ? `Monto (${currencyLabel})` : 'Monto'}
-        inputMode="decimal"
-        autoComplete="off"
         placeholder="0"
         autoFocus={autoFocusAmount}
         value={values.amount}
-        onChange={(e) => set('amount', e.target.value)}
+        onValueChange={(value) => set('amount', value)}
         error={fieldError('amount')}
         className="text-2xl font-semibold tabular"
       />
@@ -136,13 +135,11 @@ export function TransactionForm({
               ))}
           </SelectField>
           {crossCurrency ? (
-            <TextField
+            <MoneyField
               label={`Monto recibido (${target?.currency ?? ''})`}
               hint="Opcional. Si lo dejas vacío se usa la TRM del día."
-              inputMode="decimal"
-              autoComplete="off"
               value={values.targetAmount}
-              onChange={(e) => set('targetAmount', e.target.value)}
+              onValueChange={(value) => set('targetAmount', value)}
               error={fieldError('targetAmount')}
             />
           ) : null}
