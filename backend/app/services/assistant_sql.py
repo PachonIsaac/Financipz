@@ -13,6 +13,7 @@ import sqlglot
 from sqlalchemy import Engine, text
 from sqlglot import expressions as exp
 from sqlglot.errors import SqlglotError
+from sqlglot.tokens import TokenType
 
 VIEWS = frozenset(
     {
@@ -62,10 +63,58 @@ FORBIDDEN_NODES = (
     exp.Set, exp.Use, exp.Into, exp.Lock, exp.Transaction, exp.Commit, exp.Rollback, exp.Grant, exp.Pragma,
     exp.Describe, exp.Show, exp.Kill, exp.Analyze, exp.Values,
 )  # fmt: skip
+# The only types a value may be cast to. Others can look up catalog objects by name (`regclass`, `regrole`...).
+SAFE_TYPES = frozenset(
+    {
+        exp.DType.SMALLINT, exp.DType.INT, exp.DType.BIGINT, exp.DType.DECIMAL, exp.DType.FLOAT, exp.DType.DOUBLE,
+        exp.DType.TEXT, exp.DType.VARCHAR, exp.DType.CHAR, exp.DType.BPCHAR, exp.DType.BOOLEAN, exp.DType.DATE,
+        exp.DType.TIME, exp.DType.TIMETZ, exp.DType.TIMESTAMP, exp.DType.TIMESTAMPTZ, exp.DType.INTERVAL,
+    }
+)  # fmt: skip
+# Keywords that PostgreSQL runs as functions but sqlglot reads as plain columns when they are not quoted.
+KEYWORD_FUNCTIONS = frozenset({"user", "current_role", "system_user"})
 
 
 class UnsafeSql(ValueError):
     """The statement is not a plain read over the assistant's views."""
+
+
+def _folded(identifier: exp.Expression | None) -> str:
+    """The name as PostgreSQL resolves it: only what is not quoted is lowercased, and only its ASCII letters."""
+    if identifier is None:
+        return ""
+    if identifier.args.get("quoted"):
+        return identifier.name
+    return "".join(char.lower() if char.isascii() else char for char in identifier.name)
+
+
+def _is_safe_type(kind: exp.Expression | None) -> bool:
+    if not isinstance(kind, exp.DataType):
+        return False
+    if kind.this == exp.DType.ARRAY:
+        return bool(kind.expressions) and all(_is_safe_type(item) for item in kind.expressions)
+    return kind.this in SAFE_TYPES
+
+
+def _check_tables(tree: exp.Expression) -> None:
+    """Refuse every table that is neither a view of the assistant nor a CTE that is visible where it is read.
+
+    The only WITH is the one that opens the statement (`check` makes sure of it), so its names are visible in the
+    whole statement, except inside a CTE: there only the ones defined before it are, not itself nor the later ones.
+    """
+    opening = tree.args.get("with_")
+    ctes = opening.expressions if opening else []
+    names = [_folded(cte.args["alias"].this) for cte in ctes]
+    for table in tree.find_all(exp.Table):
+        if table.catalog:
+            raise UnsafeSql("only the views of the assistant's schema may be read")
+        name, schema = _folded(table.this), _folded(table.args.get("db"))
+        if isinstance(table.this, exp.Identifier):  # and not a function
+            reader = table.find_ancestor(exp.CTE)
+            visible = names if reader is None else names[: reader.index]
+            if name in VIEWS and schema in ("", SCHEMA) or not schema and name in visible:
+                continue
+        raise UnsafeSql(f"{table.sql(dialect='postgres')} may not be read")
 
 
 def check(sql: str) -> exp.Expression:
@@ -77,6 +126,7 @@ def check(sql: str) -> exp.Expression:
     if "--" in sql or "/*" in sql:
         raise UnsafeSql("comments are not allowed")
     try:
+        tokens = sqlglot.tokenize(sql, read="postgres")
         statements = sqlglot.parse(sql, read="postgres")
     except SqlglotError as error:
         raise UnsafeSql(f"it does not parse: {str(error)[:120]}") from error
@@ -86,6 +136,9 @@ def check(sql: str) -> exp.Expression:
     tree = statements[0]
     if not isinstance(tree, (exp.Select, exp.Union, exp.Subquery)):
         raise UnsafeSql("only SELECT is allowed")
+    # Looked for in the tokens because sqlglot merges `WITH a ... (WITH b ...)` into one, which loses the scope of `b`.
+    if any(a.token_type == TokenType.L_PAREN and b.token_type == TokenType.WITH for a, b in zip(tokens, tokens[1:])):
+        raise UnsafeSql("WITH is only allowed at the start of the statement")
 
     for node in tree.walk():
         if isinstance(node, FORBIDDEN_NODES):
@@ -94,19 +147,18 @@ def check(sql: str) -> exp.Expression:
             raise UnsafeSql("row locks are not allowed")
         if isinstance(node, (exp.Parameter, exp.Placeholder, exp.SessionParameter)):
             raise UnsafeSql("parameters are not allowed")
+        if isinstance(node, exp.With) and node.args.get("recursive"):
+            raise UnsafeSql("recursive queries are not allowed")
+        if isinstance(node, exp.Cast) and not _is_safe_type(node.args.get("to")):
+            raise UnsafeSql(f"the type {node.args['to'].sql(dialect='postgres')} is not allowed")
+        if isinstance(node, exp.Column) and not node.table and not node.this.args.get("quoted"):
+            if _folded(node.this) in KEYWORD_FUNCTIONS:
+                raise UnsafeSql(f"the function {node.name} is not allowed")
 
-    cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
-    for table in tree.find_all(exp.Table):
-        name = table.name.lower()
-        schema = table.db.lower()
-        if table.catalog:
-            raise UnsafeSql("only the views of the assistant's schema may be read")
-        if not schema and name in cte_names:
-            continue
-        if schema not in ("", SCHEMA) or name not in VIEWS:
-            raise UnsafeSql(f"{table.sql(dialect='postgres')} may not be read")
-        if isinstance(table.this, exp.Func):
-            raise UnsafeSql("table functions are not allowed")
+    _check_tables(tree)
+    # `(x).f` is another way to write the call `f(x)`, and `schema.f(x)` may be a function that is not the built-in one.
+    if tree.find(exp.Dot):
+        raise UnsafeSql("fields of an expression and qualified functions are not allowed")
 
     for func in tree.find_all(exp.Func):
         if isinstance(func, exp.Anonymous):
