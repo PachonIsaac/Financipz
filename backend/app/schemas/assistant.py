@@ -7,7 +7,8 @@ from app.schemas.common import Input, Output
 
 class TurnIn(Input):
     role: Literal["user", "assistant"]
-    content: str = Field(max_length=2000)
+    # An answer of the assistant comes back here whole; the service uses only what fits.
+    content: str = Field(max_length=4000)
 
 
 class AskIn(Input):

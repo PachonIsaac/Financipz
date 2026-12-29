@@ -1,10 +1,13 @@
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.auth import CurrentUser, get_current_user
 from app.core.config import Settings, get_settings
 from app.main import app
-from app.services import assistant, assistant_currency, assistant_sql
+from app.services import assistant, assistant_analysis, assistant_currency, assistant_snapshot, assistant_sql
 
 
 @pytest.fixture
@@ -22,7 +25,7 @@ def script(monkeypatch, replies, rows=None):
     sent = []
     queue = list(replies)
 
-    def fake_chat(settings, messages, *, max_tokens):
+    def fake_chat(settings, messages, *, max_tokens, deadline):
         sent.append(messages)
         return queue.pop(0)
 
@@ -128,6 +131,154 @@ def test_a_question_that_is_not_about_the_finances_is_not_answered_with_a_query(
 
     assert response.status_code == 200
     assert response.json()["sql"] is None
+
+
+def analysis(monkeypatch, replies, **extra):
+    """Like `script`, with a person who has a bank account and has bought in a restaurant twice this month."""
+    sent = script(monkeypatch, replies)
+    spent = Decimal(400_000)
+    moves = [
+        assistant_snapshot.Move(date(2026, 12, day), "expense", spent, spent, "Restaurantes", "RAPPI", on_card=False)
+        for day in (3, 9)
+    ]
+    account = {"name": "Banco", "type": "bank", "currency": "COP", "archived": False, "include_in_balance": True,
+               "balance": Decimal(5_000_000), "balance_cop": Decimal(5_000_000)}  # fmt: skip
+    data = assistant_snapshot.Data(**{"today": date(2026, 12, 20), "moves": moves, "first_day": date(2026, 12, 3),
+                                      "accounts": [account], **extra})  # fmt: skip
+    monkeypatch.setattr(assistant_snapshot, "load", lambda engine, today: data)
+    return sent
+
+
+def ask(client, question, history=()):
+    return client.post("/api/v1/assistant/ask", json={"question": question, "history": list(history)})
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Que opinas de mis finanzas este mes?", "como voy", "¿Cómo me ves?", "en que podria recortar",
+        "¿puedo comprarme un celular de 3 millones?", "¿Qué cambió frente al mes pasado?", "¿y qué harías tú?",
+        "¿Por qué subió el mercado?", "debería invertir más", "me alcansa para un viaje", "¿y si lo pago a cuotas?",
+        "dame un consejo", "en que se me va la plata", "estoy gastando mucho?", "cuanto me demoro en pagar la tarjeta",
+    ],
+)  # fmt: skip
+def test_a_question_that_asks_for_judgement_is_told_by_its_words(question):
+    assert assistant_analysis.wants_opinion(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "¿Cuánto gasté este mes?", "¿En qué categoría gasto más?", "¿Cuánto tengo disponible?", "¿y noviembre?",
+        "cuanto debo en las tarjetas", "¿Cuánto he invertido en cripto?", "explícame por transacciones",
+        "¿Cuáles son mis 3 gastos más grandes?", "¿Cuánto pagué a Netflix?",
+    ],
+)  # fmt: skip
+def test_a_question_for_a_piece_of_data_is_not(question):
+    assert not assistant_analysis.wants_opinion(question)
+
+
+def test_an_opinion_is_given_over_the_computed_snapshot_in_one_call(client, monkeypatch):
+    sent = analysis(monkeypatch, ["**Vas bien.** Llevas $800.000 en restaurantes."])
+
+    response = ask(client, "¿Qué opinas de mis finanzas?")
+
+    assert response.status_code == 200
+    assert response.json() == {"answer": "Vas bien. Llevas $800.000 en restaurantes.", "sql": None, "rows": 0}
+    assert len(sent) == 1
+    assert "<resumen>" in sent[0][-1]["content"] and "$800.000" in sent[0][-1]["content"]
+
+
+def test_the_model_can_send_a_question_to_the_analysis(client, monkeypatch):
+    sent = analysis(monkeypatch, ["ANÁLISIS", "Vas bien."])
+
+    assert ask(client, "háblame de mi plata").json()["answer"] == "Vas bien."
+    assert "<resumen>" in sent[1][-1]["content"]
+
+
+def test_an_opinion_about_something_else_is_refused(client, monkeypatch):
+    analysis(monkeypatch, ["NO_SQL"])
+
+    assert ask(client, "¿qué opinas del mundial?").json()["answer"] == assistant.UNRELATED
+
+
+def test_an_opinion_with_a_made_up_figure_is_sent_back_with_the_figure(client, monkeypatch):
+    sent = analysis(monkeypatch, ["Pagas $123.456 de intereses.", "Llevas $800.000 en restaurantes."])
+
+    assert ask(client, "¿cómo voy?").json()["answer"] == "Llevas $800.000 en restaurantes."
+    assert "$123.456" in sent[1][-1]["content"]
+
+
+def test_one_made_up_figure_is_taken_out_with_its_sentence_without_asking_again(client, monkeypatch):
+    good = "Llevas $800.000 en restaurantes. " + "Eso es una frase con criterio y sin cifras. " * 6
+    analysis(monkeypatch, [good + "Pagas $123.456 de intereses."])
+
+    answer = ask(client, "¿cómo voy?").json()["answer"]
+
+    assert "$800.000" in answer and "$123.456" not in answer
+
+
+def test_when_nothing_can_be_kept_the_computed_reading_is_the_answer(client, monkeypatch):
+    analysis(monkeypatch, ["Pagas $123.456 de intereses."] * 2)
+
+    answer = ask(client, "¿cómo voy?").json()["answer"]
+
+    assert "SIN HISTORIA" in answer and "$123.456" not in answer
+
+
+def test_with_little_time_left_an_opinion_is_repaired_and_not_written_again(client, monkeypatch):
+    monkeypatch.setattr(assistant, "DEADLINE_SECONDS", assistant.REWRITE_SECONDS)
+    sent = analysis(monkeypatch, ["Pagas $123.456 de intereses."])
+
+    assert "$123.456" not in ask(client, "¿cómo voy?").json()["answer"]
+    assert len(sent) == 1
+
+
+def test_every_call_shares_one_deadline_that_ends_before_the_application_stops_waiting(client, monkeypatch):
+    waits = []
+
+    def post(url, json, timeout):
+        waits.append(timeout)
+        raise assistant.httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr(assistant.httpx, "post", post)
+    monkeypatch.setattr(assistant, "get_engine", lambda url: object())
+
+    assert ask(client, "¿Cuánto gasté?").status_code == 503
+    assert 150 < waits[0] <= assistant.DEADLINE_SECONDS < 170
+
+
+def test_without_data_there_is_no_opinion(client, monkeypatch):
+    sent = analysis(monkeypatch, [], moves=[], accounts=[])
+
+    assert ask(client, "¿cómo voy?").json()["answer"] == assistant.NO_DATA
+    assert sent == []
+
+
+def test_a_follow_up_sees_the_whole_earlier_opinion_and_may_repeat_its_figures(client, monkeypatch):
+    opinion = "Restaurantes subió. " * 70 + "Vuelve a lo usual y ahorras $321.000."
+    sent = analysis(monkeypatch, ["Empieza por esos $321.000."])
+    history = [{"role": "user", "content": "¿cómo voy?"}, {"role": "assistant", "content": opinion}]
+
+    response = ask(client, "¿y qué harías tú?", history)
+
+    assert response.json()["answer"] == "Empieza por esos $321.000."
+    assert opinion in sent[0][-1]["content"]
+
+
+def test_long_earlier_answers_are_accepted_and_only_the_last_ones_are_used(client, monkeypatch):
+    sent = script(monkeypatch, ["NO_SQL"])
+    history = [{"role": "assistant", "content": letter * 3500} for letter in "abcd"]
+
+    assert ask(client, "¿y noviembre?", history).status_code == 200
+    assert [m["content"][0] for m in sent[0][1:-1]] == ["c", "d"]
+    assert sum(len(m["content"]) for m in sent[0][1:-1]) <= assistant.MAX_HISTORY_CHARS
+
+
+def test_markdown_and_a_half_written_ending_are_cleaned():
+    text = "## Veredicto\n**Vas bien** con lo que tienes hoy.\n* Baja Restaurantes.\nY por último conviene que"
+
+    assert assistant_analysis.tidy(text) == "Veredicto\nVas bien con lo que tienes hoy.\n- Baja Restaurantes."
 
 
 def test_the_previous_turns_go_to_the_model(client, monkeypatch):

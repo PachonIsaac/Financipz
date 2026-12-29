@@ -7,6 +7,7 @@ harmless functions, and they run it in a read-only transaction with a timeout an
 
 import datetime as dt
 import re
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -177,9 +178,9 @@ def check(sql: str) -> exp.Expression:
     return tree
 
 
-def with_limit(sql: str) -> str:
-    """The statement wrapped so that it can never return more than MAX_ROWS rows."""
-    return f"SELECT * FROM ({sql.strip().rstrip(';')}) AS assistant_query LIMIT {MAX_ROWS}"
+def with_limit(sql: str, limit: int = MAX_ROWS) -> str:
+    """The statement wrapped so that it can never return more than `limit` rows."""
+    return f"SELECT * FROM ({sql.strip().rstrip(';')}) AS assistant_query LIMIT {limit}"
 
 
 def _plain(value: Any) -> Any:
@@ -194,16 +195,26 @@ def _plain(value: Any) -> Any:
 
 def run(engine: Engine, sql: str) -> tuple[list[str], list[list[Any]]]:
     """Check and execute the statement; return the column names and the rows."""
-    check(sql)
+    return run_all(engine, [sql])[0]
+
+
+def run_all(
+    engine: Engine, statements: Sequence[str], limit: int = MAX_ROWS
+) -> list[tuple[list[str], list[list[Any]]]]:
+    """Check the statements and execute them in one read-only transaction, which saves trips to the database."""
+    for sql in statements:
+        check(sql)
+    results = []
     with engine.connect() as connection:
         try:
             connection.execute(text("SET TRANSACTION READ ONLY"))
             # The names without a schema must mean the views, whatever the role or the pooler has configured.
             connection.execute(text(f"SET LOCAL search_path = {SCHEMA}"))
             connection.execute(text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
-            result = connection.execute(text(with_limit(sql)))
-            columns = list(result.keys())
-            rows = [[_plain(value) for value in row] for row in result.fetchall()]
+            for sql in statements:
+                result = connection.execute(text(with_limit(sql, limit)))
+                columns = list(result.keys())
+                results.append((columns, [[_plain(value) for value in row] for row in result.fetchall()]))
         finally:
             connection.rollback()
-    return columns, rows
+    return results
