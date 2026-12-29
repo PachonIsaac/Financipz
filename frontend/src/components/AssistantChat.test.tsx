@@ -99,6 +99,33 @@ describe('the assistant chat', () => {
     expect(ask).toHaveBeenLastCalledWith('Otra vez', [{ role: 'user', content: 'Hola' }])
   })
 
+  it('suggests asking for an opinion', async () => {
+    const ask = vi.fn(async () => ({ answer: 'Vas bien', sql: null, rows: 0 }))
+    const { user } = setup(ask)
+
+    await user.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+    await user.click(screen.getByRole('button', { name: '¿Qué opinas de mis finanzas este mes?' }))
+
+    expect(ask).toHaveBeenCalledWith('¿Qué opinas de mis finanzas este mes?', [])
+    expect(await screen.findByText('Vas bien')).toBeInTheDocument()
+  })
+
+  it('explains the wait when an answer takes long', async () => {
+    vi.useFakeTimers()
+    try {
+      setup(vi.fn(() => new Promise(() => {})))
+      fireEvent.click(screen.getByRole('button', { name: 'Abrir el asistente' }))
+      fireEvent.click(screen.getByRole('button', { name: '¿En qué podría recortar?' }))
+      expect(screen.getByRole('status')).toHaveTextContent('Pensando…')
+
+      act(() => void vi.advanceTimersByTime(8000))
+
+      expect(screen.getByRole('status')).toHaveTextContent('Revisando tus números')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not send an empty question', async () => {
     const { user, askAssistant } = setup(vi.fn())
 

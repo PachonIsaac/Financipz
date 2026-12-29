@@ -8,8 +8,15 @@ import { followKeyboard, lockPage } from '../lib/viewport'
 const MAX_QUESTION = 600
 // The server uses the last few turns to follow up on a question.
 const HISTORY_SENT = 6
+// A figure takes some seconds and an opinion about half a minute: after this, the wait is explained.
+const LONG_WAIT_MS = 8000
 
-const SUGGESTIONS = ['¿Cuánto gasté este mes?', '¿En qué categoría gasto más?', '¿Cuánto tengo disponible?']
+const SUGGESTIONS = [
+  '¿Qué opinas de mis finanzas este mes?',
+  '¿En qué podría recortar?',
+  '¿Qué cambió frente al mes pasado?',
+  '¿Cuánto tengo disponible?',
+]
 
 interface Message extends AssistantTurn {
   id: number
@@ -23,6 +30,7 @@ export function AssistantChat() {
   const [messages, setMessages] = useState<Message[]>([])
   const [text, setText] = useState('')
   const [waiting, setWaiting] = useState(false)
+  const [longWait, setLongWait] = useState(false)
   const nextId = useRef(1)
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -55,7 +63,16 @@ export function AssistantChat() {
   useLayoutEffect(() => {
     const list = listRef.current
     if (list && !empty) list.scrollTop = list.scrollHeight
-  }, [messages, waiting, open, empty])
+  }, [messages, waiting, longWait, open, empty])
+
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(() => setLongWait(true), LONG_WAIT_MS)
+    return () => {
+      clearTimeout(timer)
+      setLongWait(false)
+    }
+  }, [waiting])
 
   useEffect(() => {
     if (!open) return
@@ -129,8 +146,8 @@ export function AssistantChat() {
               {empty ? (
                 <div className="flex flex-col gap-2 pt-2">
                   <p className="text-sm text-slate-400">
-                    Pregúntame sobre tus cuentas, gastos, ingresos, presupuestos o cripto. Solo leo tus datos y el
-                    modelo corre en tu servidor.
+                    Pídeme una opinión: cómo vas, qué cambió, dónde recortar o si te alcanza para algo. También busco
+                    un dato puntual. Solo leo tus datos y el modelo corre en tu servidor.
                   </p>
                   {SUGGESTIONS.map((suggestion) => (
                     <button
@@ -158,7 +175,7 @@ export function AssistantChat() {
               ))}
               {waiting ? (
                 <div role="status" className="mr-10 self-start rounded-2xl bg-slate-800 px-4 py-2.5 text-sm text-slate-400">
-                  Pensando…
+                  {longWait ? 'Revisando tus números. Una opinión puede tardar cerca de un minuto…' : 'Pensando…'}
                 </div>
               ) : null}
             </div>
