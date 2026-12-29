@@ -2,7 +2,8 @@
 
 Two steps, both through Ollama on this computer, so nothing leaves it:
 1. The model writes one SELECT over the views of the `llm` schema (checked by `assistant_sql`, and limited by
-   the database role, which can read nothing else and write nothing).
+   the database role, which can read nothing else and write nothing). `assistant_currency` refuses the ones that
+   would add up pesos and dollars, and the model is told how to correct them.
 2. The model reads the rows and answers in Spanish, using only what the rows say.
 
 Notifications, merchants and notes come from outside (emails, SMS), so the rows are handed to the model as data
@@ -25,7 +26,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.session import get_engine
 from app.domain.periods import local_today
-from app.services import assistant_sql
+from app.services import assistant_currency, assistant_sql
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,9 @@ transactions(day, type, amount, currency, account, target_account, category, par
   classification (solo en transfer): expense (gasto a un tercero), loan (préstamo), payment (pago de tarjeta),
   own_transfer (entre cuentas propias). target_amount/fx_rate: transferencias entre monedas (fx_rate = TRM).
 budgets(category, month, limit_amount)    month es el primer día del mes
-envelopes(name, account, target_amount, due_date, repeats_yearly, archived, held)  dinero apartado dentro de una cuenta
+envelopes(name, account, target_amount, due_date, repeats_yearly, archived, held)
+  dinero apartado dentro de una cuenta: held = lo que hay apartado hoy (número);
+  target_amount = la meta. "Cuánto tengo apartado" = SUM(e.held), nunca target_amount.
 envelope_entries(envelope, amount, day, note)
 fx_rates(day, currency, value, source)    TRM: pesos por 1 USD
 crypto_balances(day, account, asset, quantity, value_usd)   una foto por día
@@ -68,8 +71,12 @@ Reglas de negocio:
 - Gastos del periodo = type = 'expense' MÁS las transfer con classification = 'expense'. Los ingresos son type = 'income'.
   Los demás transfer (pagos de tarjeta, préstamos, entre cuentas propias) y los adjustment_* NO son gasto ni ingreso.
   Las cuentas de type = 'exchange' no cuentan en el flujo de caja.
-- No sumes COP con USD: agrupa por currency o convierte con la TRM del día en fx_rates.
-- El dinero disponible suma balance de las cuentas con include_in_balance y archived = false, sin tarjetas de crédito ni préstamos.
+- NUNCA sumes, promedies ni compares COP con USD. Todo SUM/AVG/MIN/MAX de amount o balance lleva currency en el SELECT
+  y en el GROUP BY, aunque la pregunta pida un solo total. En "el que más" o "el mayor" da el primero de cada moneda
+  con DISTINCT ON (currency), nunca LIMIT 1. Los sobres están en la moneda de su cuenta: une accounts a ON
+  a.name = envelopes.account y agrupa por a.currency.
+- El dinero disponible suma balance de las cuentas con include_in_balance y archived = false, solo de type
+  cash, bank, savings y wallet.
 - Para "este mes" usa date_trunc('month', current_date). Para texto usa ILIKE.
 - Escribe UNA sola sentencia SELECT, sin comentarios, usando nombres de columnas de arriba. Limita y ordena cuando tenga sentido.
 - Cuando combines AND con OR, usa paréntesis: WHERE (type = 'expense' OR (type = 'transfer' AND classification = 'expense')) AND day >= ...
@@ -89,6 +96,12 @@ P: ¿Cuánto he ingresado por mes en los últimos 3 meses?
 SELECT date_trunc('month', day)::date AS month, currency, SUM(amount) AS total FROM transactions WHERE type = 'income' AND day >= date_trunc('month', current_date) - interval '2 months' GROUP BY 1, 2 ORDER BY 1
 P: ¿Cuánto he invertido en cripto? (en pesos o en dólares)
 SELECT SUM(total_usdt) AS total_usdt, SUM(total_cop) AS total_cop, COUNT(*) AS compras, COUNT(*) FILTER (WHERE trm IS NULL) AS sin_trm, SUM(total_usdt) FILTER (WHERE trm IS NULL) AS usdt_sin_trm FROM crypto_trades WHERE side = 'buy'
+P: ¿Cuánto gasté este mes?
+SELECT currency, SUM(amount) AS total FROM transactions WHERE (type = 'expense' OR (type = 'transfer' AND classification = 'expense')) AND day >= date_trunc('month', current_date) GROUP BY currency
+P: ¿Cuánto dinero disponible tengo?
+SELECT currency, SUM(balance) AS disponible FROM accounts WHERE include_in_balance AND NOT archived AND type IN ('cash', 'bank', 'savings', 'wallet') GROUP BY currency
+P: ¿En qué categoría gasto más?
+SELECT DISTINCT ON (currency) currency, category, SUM(amount) AS total FROM transactions WHERE (type = 'expense' OR (type = 'transfer' AND classification = 'expense')) GROUP BY currency, category ORDER BY currency, total DESC
 
 Responde SOLO con la consulta SQL, sin explicación ni bloques de código. Si la pregunta no tiene nada que ver con las
 finanzas personales, responde exactamente: NO_SQL. Si es sobre dinero, cuentas, movimientos o cripto, SIEMPRE escribe una
@@ -98,6 +111,8 @@ ANSWER_PROMPT = """\
 Eres el asistente de finanzas personales de una sola persona. Responde en español, breve y directo, usando SOLO los
 datos que te doy. Si los datos no bastan para responder, dilo. No inventes cifras ni cuentas.
 - Formato de dinero: $1.234.567 para COP y US$1.234,56 para USD; nunca sumes monedas distintas.
+- Si las filas traen currency, da la cifra de CADA moneda por separado, con su formato, sin omitir ninguna ni dar un total
+  conjunto. En "el que más" o "el mayor", di el de cada moneda.
 - Cuando una cifra cubra solo parte de los datos (por ejemplo, filas sin TRM), dilo con las cifras exactas; nunca presentes un
   total parcial como el total. Cada compra de cripto tiene su price en USDT, no en pesos.
 - Texto plano, sin Markdown, sin tablas y sin enlaces. Listas cortas con guiones si hace falta.
@@ -191,11 +206,15 @@ def ask(settings: Settings, question: str, history: list[dict[str, str]] | None 
                     0,
                 )
             try:
+                assistant_currency.check(assistant_sql.check(candidate))
                 columns, rows = assistant_sql.run(engine, candidate)
                 sql = candidate
                 break
             except assistant_sql.UnsafeSql as error:
                 problem = f"No se permite esa consulta: {error}. Escribe otra usando solo las vistas del esquema llm."
+            except assistant_currency.MixedCurrencies as error:
+                problem = f"Consulta rechazada: {error} Escribe solo la consulta corregida."
+                log.info("Assistant query refused (mixed currencies)")
             except Exception as error:  # a database error: the model gets one chance to correct it
                 detail = str(getattr(error, "orig", error)).splitlines()[0][:200]
                 problem = f"La consulta falló: {detail}. Corrígela y escribe solo la consulta."

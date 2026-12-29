@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from app.core.auth import CurrentUser, get_current_user
 from app.core.config import Settings, get_settings
 from app.main import app
-from app.services import assistant, assistant_sql
+from app.services import assistant, assistant_currency, assistant_sql
 
 
 @pytest.fixture
@@ -37,14 +37,14 @@ def script(monkeypatch, replies, rows=None):
 
 
 def test_it_writes_a_query_runs_it_and_answers(client, monkeypatch):
-    sent = script(monkeypatch, ["```sql\nselect sum(amount) as total from llm.transactions\n```", "Gastaste $1.500.000."])
+    sent = script(monkeypatch, ["```sql\nselect currency, sum(amount) as total from llm.transactions group by 1\n```", "Gastaste $1.500.000."])
 
     response = client.post("/api/v1/assistant/ask", json={"question": "¿Cuánto gasté?"})
 
     assert response.status_code == 200
     assert response.json() == {
         "answer": "Gastaste $1.500.000.",
-        "sql": "select sum(amount) as total from llm.transactions",
+        "sql": "select currency, sum(amount) as total from llm.transactions group by 1",
         "rows": 1,
     }
     # The rows reach the model as data, inside tags, together with the question.
@@ -71,6 +71,54 @@ def test_unsafe_queries_in_a_row_give_up_without_running_anything(client, monkey
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "assistant_could_not_query"
+
+
+MIXED = "SELECT SUM(amount) AS total_gasto FROM transactions WHERE type = 'expense'"
+MIXED_RANKING = "SELECT category, SUM(amount) AS total FROM transactions GROUP BY 1 ORDER BY 2 DESC LIMIT 1"
+BY_CURRENCY = "SELECT currency, SUM(amount) AS total FROM transactions WHERE type = 'expense' GROUP BY currency"
+TOP_BY_CURRENCY = (
+    "SELECT DISTINCT ON (currency) currency, category, SUM(amount) AS total FROM transactions "
+    "GROUP BY currency, category ORDER BY currency, total DESC"
+)
+
+
+@pytest.mark.parametrize(
+    ("mixed", "corrected", "hint"),
+    [(MIXED, BY_CURRENCY, "GROUP BY"), (MIXED_RANKING, TOP_BY_CURRENCY, "DISTINCT ON (currency)")],
+)
+def test_a_total_that_mixes_currencies_is_sent_back_with_the_correction(client, monkeypatch, mixed, corrected, hint):
+    ran = []
+    sent = script(monkeypatch, [mixed, corrected, "Gastaste $1.500.000 y US$20,00."])
+    run = assistant_sql.run
+    monkeypatch.setattr(assistant_sql, "run", lambda engine, sql: ran.append(sql) or run(engine, sql))
+
+    response = client.post("/api/v1/assistant/ask", json={"question": "¿Cuánto gasté este mes?"})
+
+    assert response.status_code == 200
+    assert response.json()["sql"] == corrected
+    assert ran == [corrected]
+    correction = sent[1][-1]["content"]
+    assert "mezcla COP y USD" in correction and hint in correction
+
+
+def test_a_model_that_keeps_mixing_currencies_never_gets_a_total(client, monkeypatch):
+    ran = []
+    script(monkeypatch, [MIXED, MIXED_RANKING, MIXED])
+    monkeypatch.setattr(assistant_sql, "run", lambda engine, sql: ran.append(sql))
+
+    response = client.post("/api/v1/assistant/ask", json={"question": "¿Cuánto gasté este mes?"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "assistant_could_not_query"
+    assert ran == []
+
+
+def test_the_examples_of_the_prompt_pass_the_checks():
+    examples = [line for line in assistant.SCHEMA_PROMPT.splitlines() if line.startswith("SELECT ")]
+
+    assert len(examples) == 6
+    for sql in examples:
+        assistant_currency.check(assistant_sql.check(sql))
 
 
 def test_a_question_that_is_not_about_the_finances_is_not_answered_with_a_query(client, monkeypatch):
